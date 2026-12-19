@@ -14,7 +14,7 @@ from pathlib import Path
 
 PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN = "<pad>", "<unk>", "<bos>", "<eos>"
 SPECIAL_TOKENS = [PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN]
-SPECIAL_IDS = {t: i for i, t in enumerate(SPECIAL_TOKENS)}
+SPECIAL_IDS = {t: counts for counts, t in enumerate(SPECIAL_TOKENS)}
 BYTE_OFFSET = len(SPECIAL_TOKENS)
 NUM_BYTES = 256
 
@@ -29,7 +29,16 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    raise NotImplementedError("get_pair_counts를 구현하세요.")
+    """
+    순회후 있으면 횟수가 추가
+    없으면 튜플이추가
+    """
+    counts={}
+    for pair in zip(ids,ids[1:]):
+        counts[pair]= counts [pair]+1 if pair in counts else 1
+    return counts
+
+
 
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -45,7 +54,21 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
-    raise NotImplementedError("merge_pair를 구현하세요.")
+    neo_list=[]
+    i=0
+    while i in range(len(ids)):
+        if(i+1>=len(ids)):
+            neo_list.append(ids[i])
+            break
+        first,second=ids[i],ids[i+1]
+        if (first,second) == pair :
+            neo_list.append(new_id)
+            i+=2
+        else:
+            neo_list.append(ids[i])
+            i+=1
+    return neo_list
+
 
 
 class BPETokenizer:
@@ -92,12 +115,25 @@ class BPETokenizer:
 
         encode는 merges를 학습 순서대로 다시 적용하며, k번째 merge의 ID를 260 + k로 계산합니다.
         따라서 merges의 순서와 새 ID 규칙이 어긋나면 encode 결과가 달라집니다.
-        """
+        """ 
         self._init_special_tokens()
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
-        return self
+            top_pair_list=get_pair_counts(ids)
+            if not top_pair_list:
+                break
+            max_key=max(top_pair_list,key=lambda p:(top_pair_list[p],-p[0],-p[1]))
+            if(top_pair_list[max_key]<2):
+                break
+            k = len(self.id_to_token)
+        
+            new_token=self.id_to_token[max_key[0]]+self.id_to_token[max_key[1]]
+            self.token_to_id[new_token]=k
+            self.id_to_token[k]=new_token
+            self.merges.append(max_key)
+
+            ids=merge_pair(ids,max_key,k)
+        return ids
 
     def save(self, path):
         path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,8 +160,8 @@ class BPETokenizer:
 
     def decode(self, ids: list[int], skip_special: bool = True) -> str:
         out = bytearray()
-        for i in ids:
-            if skip_special and i in (0, 1, 2, 3):
+        for counts in ids:
+            if skip_special and counts in (0, 1, 2, 3):
                 continue
-            out += self.id_to_token.get(i, b"")
+            out += self.id_to_token.get(counts, b"")
         return out.decode("utf-8", errors="replace")
